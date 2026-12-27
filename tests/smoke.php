@@ -3,8 +3,9 @@
 error_reporting(E_ALL);
 define('ABSPATH','/tmp/');
 define('ARRAY_A','ARRAY_A');
-define('ZP24_VERSION','2.4.0');
-define('ZP24_PLUGIN_FILE','/tmp/GravityForms-master/index.php');
+function plugin_dir_path($path){return dirname($path).'/';}
+function register_activation_hook($path,$callback){}
+require __DIR__.'/../index.php';
 class WP_Error {
     private $code; private $message;
     public function __construct($code,$message,$data=null){$this->code=$code;$this->message=$message;}
@@ -32,6 +33,20 @@ function wp_remote_retrieve_response_code($s){return $s['code'];}
 function wp_remote_retrieve_body($s){return $s['body'];}
 function current_user_can($s){return true;}
 function add_action(){return null;}
+function do_action($hook,...$args){$GLOBALS['events'][$hook][]=$args;}
+function wp_parse_url($url){return parse_url($url);}
+function wp_sanitize_redirect($url){return $url;}
+function wp_validate_redirect($url,$fallback){return parse_url($url,PHP_URL_HOST)==='example.test'?$url:$fallback;}
+function get_post_status($id){return $id===100?'publish':'draft';}
+class GFFormDisplay {
+    public static function update_confirmation($form,$entry){
+        $form['confirmation']=$form['confirmations'][0];
+        return $form;
+    }
+    public static function get_confirmation_url($confirmation,$form,$entry){
+        return home_url('/thank-you/');
+    }
+}
 function add_filter(){return null;}
 function gform_update_meta($id,$k,$v){$GLOBALS['meta'][$id][$k]=$v;return true;}
 function gform_get_meta($id,$k){return $GLOBALS['meta'][$id][$k] ?? '';}
@@ -70,6 +85,7 @@ class MockWpdb {
 }
 $GLOBALS['meta']=[];$GLOBALS['options']=[];$GLOBALS['entries']=[];$GLOBALS['forms']=[49=>['id'=>49,'title'=>'ثبت نام']];$GLOBALS['calls']=[];$GLOBALS['responses']=[];$GLOBALS['notes']=[];$GLOBALS['completions']=[];$GLOBALS['delayed']=[];$GLOBALS['feeds']=[];$GLOBALS['wpdb']=new MockWpdb();
 require __DIR__.'/../includes/class-zp24-api.php';
+require __DIR__.'/../includes/class-zp24-persian-compat.php';
 require __DIR__.'/../includes/class-gf-zarinpal-v24.php';
 require __DIR__.'/../includes/class-zp24-migrator.php';
 $check=function($truth,$desc){if(!$truth){throw new RuntimeException('FAIL: '.$desc);}echo 'PASS '.$desc."\n";};
@@ -111,13 +127,13 @@ $check(gform_get_meta(17743,'zp24_delayed_feeds_done')==='1','durably record del
 
 // Code 101 must not be treated as a new verified payment in absence of local proof.
 $GLOBALS['entries'][17744]=['id'=>17744,'form_id'=>49,'currency'=>'IRT','payment_status'=>'Processing'];
-foreach(['zp24_merchant'=>'12345678-1234-1234-1234-123456789012','zp24_amount'=>260000,'zp24_source_amount'=>260000,'zp24_authority'=>'A'.str_repeat('X',35)] as $k=>$v)gform_update_meta(17744,$k,$v);
+foreach(['zp24_sandbox'=>'1','zp24_merchant'=>'12345678-1234-1234-1234-123456789012','zp24_amount'=>260000,'zp24_source_amount'=>260000,'zp24_authority'=>'A'.str_repeat('X',35)] as $k=>$v)gform_update_meta(17744,$k,$v);
 $GLOBALS['responses'][]=mock_response(['code'=>101,'ref_id'=>987654321]);
 $verify->invoke($addon,17744,$GLOBALS['entries'][17744]);
 $check(gform_get_meta(17744,'zp24_state')==='review'&&count($GLOBALS['completions'])===1,'unmatched 101 never fulfills');
 // If gateway is unavailable, leave financial state under review.
 $GLOBALS['entries'][17745]=['id'=>17745,'form_id'=>49,'currency'=>'IRT','payment_status'=>'Processing'];
-foreach(['zp24_merchant'=>'12345678-1234-1234-1234-123456789012','zp24_amount'=>260000,'zp24_source_amount'=>260000,'zp24_authority'=>'A'.str_repeat('Y',35)] as $k=>$v)gform_update_meta(17745,$k,$v);
+foreach(['zp24_sandbox'=>'1','zp24_merchant'=>'12345678-1234-1234-1234-123456789012','zp24_amount'=>260000,'zp24_source_amount'=>260000,'zp24_authority'=>'A'.str_repeat('Y',35)] as $k=>$v)gform_update_meta(17745,$k,$v);
 $GLOBALS['responses'][]=new WP_Error('http','timeout');
 $verify->invoke($addon,17745,$GLOBALS['entries'][17745]);
 $check(gform_get_meta(17745,'zp24_state')==='review','timeout must not mark payment failed or paid');
@@ -150,6 +166,38 @@ $GLOBALS['responses'][]=mock_response(['code'=>100,'authority'=>'S'.str_repeat('
 $addon->redirect_url($feed,['payment_amount'=>260000],$GLOBALS['forms'][49],$GLOBALS['entries'][17748]);
 $check(gform_get_meta(17748,'zp24_amount')===2600000&&gform_get_meta(17748,'zp24_source_amount')===260000,'immutable source and bank units stored separately');
 $check($GLOBALS['calls'][count($GLOBALS['calls'])-1]['body']['currency']==='IRR','currency sent explicitly as IRR');
+// Sandbox completes locally without notifying live integrations.
+$check(empty($GLOBALS['events']['zp24_payment_finalized']),'sandbox skips live payment event');
+$check(empty($GLOBALS['responses']),'verification calls consumed the expected responses');
+
+// Simulate the full live-mode callback with an in-memory provider response.
+$settings=$addon->get_plugin_settings();
+$settings['sandbox']=false;
+$addon->update_plugin_settings($settings);
+$entryId=18000;
+$authority='A'.str_repeat('T',35);
+$GLOBALS['forms'][49]['confirmations']=[['type'=>'page','pageId'=>100]];
+$GLOBALS['entries'][$entryId]=['id'=>$entryId,'form_id'=>49,'currency'=>'IRT','status'=>'active','payment_status'=>'Processing'];
+$GLOBALS['responses'][]=mock_response(['code'=>100,'authority'=>$authority]);
+$addon->redirect_url($feed,['payment_amount'=>5000],$GLOBALS['forms'][49],$GLOBALS['entries'][$entryId]);
+$check(empty($GLOBALS['events']['zp24_payment_finalized']),'no notification on initial request');
+$GLOBALS['responses'][]=mock_response(['code'=>100,'ref_id'=>80001]);
+$callback=$ref->getMethod('process_locked_return');
+$callback->invoke($addon,$entryId,GFAPI::get_entry($entryId),$authority,'OK');
+$paid=GFAPI::get_entry($entryId);
+$check($paid['payment_status']==='Paid' && $paid['payment_amount']===5000,'record source amount after verification');
+$check(gform_get_meta($entryId,'zp24_dispatch_status')==='returned','finish dependent feeds');
+$check($GLOBALS['events']['zp24_payment_finalized']===[[$paid,'80001']],'publish one finalized payment');
+$resolve=$ref->getMethod('resolve_paid_confirmation');
+$check($resolve->invoke($addon,$entryId,$paid)===['redirect'=>home_url('/thank-you/')],'resolve published confirmation page');
+$changed=$paid;
+$changed['payment_amount']='5001.00';
+$check($resolve->invoke($addon,$entryId,$changed)===[],'hold redirect on amount mismatch');
+$GLOBALS['forms'][49]['confirmations'][0]['pageId']=101;
+$check($resolve->invoke($addon,$entryId,$paid)===[],'skip draft confirmation page');
+$callback->invoke($addon,$entryId,$paid,$authority,'OK');
+$check(count($GLOBALS['events']['zp24_payment_finalized'])===1 && count($GLOBALS['completions'])===2 && count($GLOBALS['delayed'])===2,'repeated callback has no additional effects');
+
 // Source compatibility: legacy feed mapping without destructive database operations.
 $GLOBALS['wpdb']->rowset=[['id'=>7,'form_id'=>49,'is_active'=>1,'meta'=>serialize(['desc_pm'=>'پیش پرداخت {form_title}','customer_fields_mobile'=>'4'])]];
 $GLOBALS['options']['gf_zarinpal_settings']=['merchent'=>'12345678-1234-1234-1234-123456789012'];

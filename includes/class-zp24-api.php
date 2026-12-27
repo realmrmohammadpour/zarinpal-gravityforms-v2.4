@@ -39,6 +39,7 @@ final class ZP24_Api {
         $response = wp_remote_post( $url, array(
             'timeout'     => 20,
             'redirection' => 0,
+            'limit_response_size' => 65536,
             'sslverify'   => true,
             'headers'     => array(
                 'Accept'       => 'application/json',
@@ -52,7 +53,7 @@ final class ZP24_Api {
         }
         $http = (int) wp_remote_retrieve_response_code( $response );
         $raw  = wp_remote_retrieve_body( $response );
-        $json = json_decode( $raw, true );
+        $json = is_string( $raw ) ? json_decode( $raw, true, 32, JSON_BIGINT_AS_STRING ) : null;
         if ( ! is_array( $json ) ) {
             return new WP_Error( 'zp24_invalid_response', 'پاسخ معتبر JSON از زرین‌پال دریافت نشد.' );
         }
@@ -67,7 +68,8 @@ final class ZP24_Api {
         if ( $http < 200 || $http > 299 ) {
             return new WP_Error( 'zp24_http_' . $http, 'پاسخ ناموفق از سرویس زرین‌پال (HTTP ' . $http . ', code ' . $code . ').', array( 'code' => $code ) );
         }
-        if ( ! isset( $data['code'] ) ) {
+        if ( ! isset( $data['code'] ) || ! empty( $json['errors'] )
+            || ! in_array( $data['code'], array( 100, '100', 101, '101' ), true ) ) {
             return new WP_Error( 'zp24_api_error', 'درگاه نتیجه معتبر برنگرداند (code ' . $code . ').', array( 'code' => $code ) );
         }
         return $data;

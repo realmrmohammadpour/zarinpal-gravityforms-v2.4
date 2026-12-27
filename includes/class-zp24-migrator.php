@@ -158,16 +158,18 @@ final class ZP24_Migrator {
             return;
         }
         $report = get_option( 'zp24_migration_report', array() );
-        if ( ! is_array( $report ) || ! isset( $report['created'] ) ) {
+        // Keep the import count for diagnostics. Only actionable warnings belong in the dashboard.
+        if ( ! is_array( $report ) || empty( $report['warnings'] ) || ! is_array( $report['warnings'] ) ) {
             return;
         }
-        if ( empty( $report['created'] ) && empty( $report['warnings'] ) ) {
+        $warnings = array_filter( $report['warnings'], static function ( $warning ) {
+            return is_string( $warning ) && '' !== trim( $warning );
+        } );
+        if ( ! $warnings ) {
             return;
         }
-        echo '<div class="notice notice-warning"><p><strong>زرین‌پال 2.4:</strong> ';
-        echo esc_html( (string) absint( $report['created'] ) ) . ' فید از نسخه 2.3 منتقل شد. همه فیدهای منتقل‌شده به‌طور پیش‌فرض غیرفعال‌اند؛ پس از بررسی واحد پول و شرایط، آن‌ها را فعال کنید.';
-        echo '</p>';
-        foreach ( (array) ( $report['warnings'] ?? array() ) as $warning ) {
+        echo '<div class="notice notice-warning"><p><strong>زرین‌پال 2.4 — هشدارهای انتقال فیدها</strong></p>';
+        foreach ( $warnings as $warning ) {
             echo '<p>' . esc_html( $warning ) . '</p>';
         }
         echo '</div>';
